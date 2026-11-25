@@ -21,6 +21,8 @@ Runs with `npm install && npm start`. Google sign-in (Gemini, NotebookLM, ChatGP
 Installed as `/Applications/AI Hub.app` via `npm run install-app` (electron-builder, `--dir` target, arm64, ad-hoc signed, hardenedRuntime off; Info.plist has mic/camera/Bluetooth usage strings).
 Not yet tested: Insert into chat / + Add selection on each AI, voice mode.
 
+**Git:** private repo https://github.com/mertozkanedu/ai-hub (branch `main`). Commit and push after each working change.
+
 ### Files
 | File | Role |
 |---|---|

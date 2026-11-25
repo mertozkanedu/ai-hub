@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+  <title>AI Hub</title>
+  <style>
+    :root {
+      --topbar: 44px;   /* must match TOPBAR_HEIGHT in main.js */
+      --panel: 360px;   /* must match PANEL_WIDTH in main.js */
+      /* Dark colors (default). Every color below is a variable, so a theme only swaps this list. */
+      --bg: #1c1c1e; --bar: #2c2c2e; --line: #3a3a3c;
+      --text: #f2f2f7; --muted: #98989f; --accent: #d97757;
+      --hover: #3a3a3c; --selected: #48484a; --button: #3a3a3c;
+      color-scheme: light dark; /* lets built-in parts (scrollbars, text cursor) follow the theme too */
+    }
+    /* Light colors: the browser applies this block whenever macOS is in light mode, and re-applies
+       it the moment your sunrise/sunset schedule switches. No JavaScript involved. */
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #ffffff; --bar: #f2f2f4; --line: #d6d6db;
+        --text: #1c1c1e; --muted: #6e6e73; --accent: #c4623f; /* darker orange: readable on white */
+        --hover: #e4e4e8; --selected: #d9d9de; --button: #e8e8ec;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; height: 100vh; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font: 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+    }
+    #topbar {
+      height: var(--topbar); display: flex; align-items: center; gap: 4px;
+      padding: 0 10px 0 80px;              /* 80px leaves room for the traffic lights */
+      background: var(--bar); border-bottom: 1px solid var(--line);
+      -webkit-app-region: drag;            /* drag the window by the bar */
+    }
+    button { -webkit-app-region: no-drag; font: inherit; color: inherit; cursor: pointer; }
+    .tab {
+      background: none; border: none; border-radius: 7px; padding: 6px 12px; color: var(--muted);
+    }
+    .tab:hover { background: var(--hover); color: var(--text); }
+    .tab.active { background: var(--selected); color: var(--text); }
+    .tab .key { opacity: .45; margin-left: 6px; font-size: 11px; }
+    #spacer { flex: 1; }
+    #memBtn { background: none; border: 1px solid var(--line); border-radius: 7px; padding: 5px 11px; }
+    #memBtn.active { border-color: var(--accent); color: var(--accent); }
+    #codeBtn { background: none; border: 1px solid var(--line); border-radius: 7px; padding: 5px 11px; margin-right: 6px; }
+    /* Green dot = the Claude app is running (and using RAM) */
+    #codeBtn.running::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px;
+      border-radius: 50%; background: #34c759; vertical-align: 1px; }
+    /* Sleeping tab: dimmed, wakes (reloads) when clicked */
+    .tab.asleep { opacity: .45; }
+
+    #loading { position: absolute; top: var(--topbar); left: 0; right: 0; bottom: 0;
+      display: grid; place-items: center; color: var(--muted); }
+
+    #panel {
+      position: absolute; top: var(--topbar); right: 0; bottom: 0; width: var(--panel);
+      display: flex; flex-direction: column; gap: 8px; padding: 12px;
+      background: var(--bar); border-left: 1px solid var(--line);
+    }
+    #panel[hidden] { display: none; }
+    #panel h2 { margin: 0; font-size: 13px; font-weight: 600; }
+    #panel p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
+    #memory {
+      flex: 1; resize: none; width: 100%; padding: 10px; border-radius: 8px;
+      background: var(--bg); color: var(--text); border: 1px solid var(--line);
+      font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace;
+    }
+    #memory:focus { outline: none; border-color: var(--accent); }
+    .row { display: flex; gap: 6px; }
+    .row button { flex: 1; padding: 7px; border-radius: 7px; border: 1px solid var(--line); background: var(--button); }
+    .row button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    #status { min-height: 16px; }
+    #reveal { background: none; border: none; color: var(--muted); text-decoration: underline; padding: 0; font-size: 12px; align-self: flex-start; }
+  </style>
+</head>
+<body>
+  <div id="topbar">
+    <div id="tabs"></div>
+    <div id="spacer"></div>
+    <button id="codeBtn" title="Claude Code: opens the Claude app (⌘⇧C). Right-click to quit it.">Code</button>
+    <button id="memBtn" title="⌘⇧M">Memory</button>
+  </div>
+
+  <div id="loading">Loading…</div>
+
+  <aside id="panel" hidden>
+    <h2>Shared memory</h2>
+    <p>Saved automatically. Insert it into any AI, or select text in a chat and add it here.</p>
+    <textarea id="memory" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="insertBtn" class="primary">Insert into chat</button>
+      <button id="grabBtn">+ Add selection</button>
+    </div>
+    <p id="status"></p>
+    <button id="reveal">Show memory file in Finder</button>
+  </aside>
+
+  <script src="renderer.js"></script>
+</body>
+</html>

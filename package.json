@@ -1,0 +1,33 @@
+{
+  "name": "ai-hub",
+  "productName": "AI Hub",
+  "version": "0.1.0",
+  "description": "One window, all my AIs as persistent tabs, with a shared memory panel",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --mac --dir",
+    "install-app": "npm run dist && ditto \"dist/mac-arm64/AI Hub.app\" \"/Applications/AI Hub.app\""
+  },
+  "build": {
+    "appId": "local.ai-hub",
+    "productName": "AI Hub",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "preload.js", "renderer.js", "index.html", "tabs.html", "tabs.js"],
+    "mac": {
+      "target": [{ "target": "dir", "arch": ["arm64"] }],
+      "category": "public.app-category.productivity",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "AI Hub lets the AI websites use your microphone for voice mode.",
+        "NSCameraUsageDescription": "AI Hub lets the AI websites use your camera when you allow it.",
+        "NSBluetoothAlwaysUsageDescription": "AI Hub uses Bluetooth for passkey sign-in with a nearby phone."
+      }
+    }
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "^26.18.0"
+  }
+}

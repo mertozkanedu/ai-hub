@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+  <title>Tabs &amp; Memory</title>
+  <style>
+    /* Same color variables as index.html, so it follows light/dark mode too */
+    :root {
+      --bg: #1c1c1e; --line: #3a3a3c; --text: #f2f2f7; --muted: #98989f; --accent: #d97757; --button: #3a3a3c;
+      color-scheme: light dark;
+    }
+    @media (prefers-color-scheme: light) {
+      :root { --bg: #ffffff; --line: #d6d6db; --text: #1c1c1e; --muted: #6e6e73; --accent: #c4623f; --button: #e8e8ec; }
+    }
+    body { margin: 0; padding: 16px 18px; background: var(--bg); color: var(--text);
+      font: 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; }
+    table { width: 100%; border-collapse: collapse; }
+    th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding: 0 6px 8px; }
+    td { padding: 7px 6px; border-top: 1px solid var(--line); }
+    td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .state { color: var(--muted); }
+    .state.active { color: var(--accent); }
+    select, button { font: inherit; color: inherit; background: var(--button); border: 1px solid var(--line);
+      border-radius: 6px; padding: 3px 6px; }
+    button:disabled { opacity: .4; }
+    #summary { margin-top: 14px; color: var(--muted); line-height: 1.6; }
+    #summary b { color: var(--text); font-weight: 600; }
+  </style>
+</head>
+<body>
+  <table>
+    <thead>
+      <tr><th>Tab</th><th>State</th><th style="text-align:right">RAM</th><th>Sleep when unused for</th><th></th></tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div id="summary"></div>
+  <script src="tabs.js"></script>
+</body>
+</html>

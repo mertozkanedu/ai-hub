@@ -23,6 +23,16 @@ Not yet tested: Insert into chat / + Add selection on each AI, voice mode.
 
 **Git:** private repo https://github.com/mertozkanedu/ai-hub (branch `main`). Commit and push after each working change.
 
+### Windows port (started 2026-11-26, not yet run on Windows)
+Same codebase; `IS_MAC`/`IS_WIN` in `main.js` branch only where the OS differs:
+- **Window:** `titleBarStyle: 'hidden'` + `titleBarOverlay` (Windows draws min/max/close at the right of the tab bar; colors follow `nativeTheme`, updated with `setTitleBarOverlay`). `body.win` in index.html reserves 150px on the right. No menu bar → **☰ button** pops up the app menu (`app:menu` IPC). `File → Exit` replaces macOS `appMenu`. Small windows use `autoHideMenuBar`.
+- **Labels:** renderer rewrites `⌘` tooltips/tab keys to `Ctrl+`; "Show in Explorer".
+- **Code button:** launcher `%LOCALAPPDATA%\AnthropicClaude\claude.exe` (fallback `claude://`). Running = `tasklist` shows **≥ 3 `claude.exe`** processes (the Claude Code CLI is also `claude.exe`, but one process; the Electron app has several). Quit = PowerShell `CloseMainWindow()` on processes whose path is in `AnthropicClaude`/`WindowsApps`, then after 3 s a Force Quit dialog (`Stop-Process`) because Claude may sit in the tray.
+- **Notifications** need `app.setAppUserModelId` (`local.ai-hub` packaged, `process.execPath` under `npm start`).
+- Firefox sign-in UA uses `Windows NT 10.0; Win64; x64` on Windows.
+- **Packaging:** `npm run dist:win` → per-user NSIS installer (`oneClick`, no admin), unsigned (SmartScreen warning).
+- **To verify on first Windows run:** Ctrl shortcuts work without a visible menu bar; title bar buttons/colors; Google sign-in; Code button path + running detection; notifications; Claude RAM in Tabs window.
+
 ### Files
 | File | Role |
 |---|---|
@@ -30,7 +40,7 @@ Not yet tested: Insert into chat / + Add selection on each AI, voice mode.
 | `preload.js` | `contextBridge` exposes `window.hub` API to the UI |
 | `index.html` + `renderer.js` | Tab bar (top, 44px) and memory side panel (right, 360px) |
 | `tabs.html` + `tabs.js` | Tabs & Memory window (⌘⇧U): RAM per tab (`app.getAppMetrics()` + each frame's `osProcessId`), Claude app RAM (`ps` sum), sleep timer per tab, Sleep now |
-| `~/Library/Application Support/ai-hub/memory.md` | Shared memory (Markdown) |
+| `~/Library/Application Support/ai-hub/memory.md` (Win: `%APPDATA%\ai-hub`) | Shared memory (Markdown) |
 | `~/Library/Application Support/ai-hub/settings.json` | `{ lastTab, panelOpen, sleepMinutes: { id: minutes, 0 = never } }` (old `sleepTabs: false` is migrated to all-never) |
 
 ### Key design decisions (and why)

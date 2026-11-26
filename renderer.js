@@ -7,6 +7,9 @@ const memoryEl = document.getElementById('memory');
 const statusEl = document.getElementById('status');
 
 let panelOpen = false;
+let isMac = true;
+// Shortcut labels: "⌘⇧M" on macOS, "Ctrl+Shift+M" on Windows.
+const keys = (mac) => (isMac ? mac : mac.replace('⌘⇧', 'Ctrl+Shift+').replace('⌘', 'Ctrl+'));
 const status = (msg) => { statusEl.textContent = msg; };
 
 function render(state) {
@@ -24,11 +27,18 @@ function render(state) {
 
 async function start() {
   const init = await window.hub.init();
+  isMac = init.platform === 'darwin';
+  if (!isMac) {
+    document.body.classList.add('win'); // index.html: window buttons on the right, ☰ menu button
+    document.getElementById('reveal').textContent = 'Show memory file in Explorer';
+    // Rewrite every ⌘ tooltip once, so index.html can keep the macOS text.
+    for (const el of document.querySelectorAll('[title]')) el.title = keys(el.title);
+  }
   init.services.forEach((s, i) => {
     const b = document.createElement('button');
     b.className = 'tab';
     b.dataset.id = s.id;
-    b.innerHTML = `${s.name}<span class="key">⌘${i + 1}</span>`;
+    b.innerHTML = `${s.name}<span class="key">${keys('⌘')}${i + 1}</span>`;
     b.onclick = () => window.hub.switchTo(s.id);
     tabsEl.append(b);
   });
@@ -38,6 +48,7 @@ async function start() {
 
 window.hub.onState(render);
 memBtn.onclick = () => window.hub.setPanel(!panelOpen);
+document.getElementById('menuBtn').onclick = () => window.hub.appMenu();
 codeBtn.onclick = () => window.hub.openCode();
 // Right-click: the main process shows a native menu (Open/Show, Quit Claude App)
 codeBtn.oncontextmenu = (e) => { e.preventDefault(); window.hub.codeMenu(); };

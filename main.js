@@ -7,7 +7,15 @@
 const { app, BrowserWindow, WebContentsView, Menu, ipcMain, shell, clipboard, ClipboardItem, session, nativeTheme, dialog, Notification } = require('electron');
 const path = require('path');
 
-// Data folder (logins, memory.md, settings.json). Electron names it after the app, and the packaged
+// ── Platform ──────────────────────────────────────────────────────────────
+// process.platform is 'darwin' on macOS and 'win32' on Windows (also on 64-bit Windows).
+// The app is the same on both; only the window frame, the Code button and a few labels differ.
+const IS_MAC = process.platform === 'darwin';
+const IS_WIN = process.platform === 'win32';
+const KEY = IS_MAC ? '⌘' : 'Ctrl+'; // for messages shown to you
+
+// Data folder (logins, memory.md, settings.json): ~/Library/Application Support/ai-hub on macOS,
+// %APPDATA%\ai-hub (C:\Users\<you>\AppData\Roaming\ai-hub) on Windows. Electron names it after the app, and the packaged
 // app is called "AI Hub" while `npm start` is "ai-hub". Pinning it means both use the same folder.
 app.setPath('userData', path.join(app.getPath('appData'), 'ai-hub'));
 
@@ -23,10 +31,10 @@ if (!app.requestSingleInstanceLock()) {
   });
 }
 const fs = require('fs');
-const { execFile } = require('child_process'); // runs a macOS command-line tool without a shell
+const { execFile, spawn } = require('child_process'); // runs a command-line tool without a shell
 
 // ── Config ────────────────────────────────────────────────────────────────
-// Add/remove AIs here. Order = shortcut number (⌘1, ⌘2, …).
+// Add/remove AIs here. Order = shortcut number (⌘1, ⌘2, … / Ctrl+1, Ctrl+2, … on Windows).
 const SERVICES = [
   { id: 'chatgpt',    name: 'ChatGPT',    url: 'https://chatgpt.com/' },
   { id: 'claude',     name: 'Claude',     url: 'https://claude.ai/new' },
@@ -50,10 +58,12 @@ const AUTH_HOSTS = [
 // current one from the date (v128 = 9 Jul 2024), minus 1 to stay on a version surely released.
 const GOOGLE_LOGIN_HOST = 'accounts.google.com';
 const FIREFOX_VERSION = 128 + Math.floor((Date.now() - Date.UTC(2024, 6, 9)) / (28 * 864e5)) - 1;
+// The platform part must match the real OS: Google compares it with other signals.
+const FIREFOX_PLATFORM = IS_WIN ? 'Windows NT 10.0; Win64; x64' : 'Macintosh; Intel Mac OS X 10.15';
 const FIREFOX_UA =
-  `Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:${FIREFOX_VERSION}.0) Gecko/20100101 Firefox/${FIREFOX_VERSION}.0`;
+  `Mozilla/5.0 (${FIREFOX_PLATFORM}; rv:${FIREFOX_VERSION}.0) Gecko/20100101 Firefox/${FIREFOX_VERSION}.0`;
 
-// Files live in ~/Library/Application Support/ai-hub/
+// Files live in the data folder (see app.setPath above)
 const memoryFile = () => path.join(app.getPath('userData'), 'memory.md');
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 
@@ -98,6 +108,8 @@ const debug = (...args) => { if (process.env.AIHUB_DEBUG) console.log('[debug]',
 // For menu clicks that start async work: show a failure instead of failing silently.
 const showError = (err) => { console.error(err); dialog.showMessageBox(win, { type: 'error', message: 'Something went wrong', detail: String(err?.message || err) }); };
 const hostOf = (url) => { try { return new URL(url).hostname; } catch { return ''; } };
+// Windows only: small windows (sign-in, Tabs) would otherwise show the app's menu bar.
+const SMALL_WINDOW = IS_MAC ? {} : { autoHideMenuBar: true };
 const isAuthUrl = (url) => AUTH_HOSTS.some((h) => hostOf(url) === h || hostOf(url).endsWith('.' + h));
 const sendState = () => win?.webContents.send('state', {
   activeId, panelOpen, codeRunning, asleep: Object.keys(sleptUrl),
@@ -120,7 +132,7 @@ const isGoogleLoginStep = (url) => {
 
 function openGoogleLogin(tabWc, url) {
   const login = new BrowserWindow({
-    width: 520, height: 720, parent: win, title: 'Sign in with Google',
+    width: 520, height: 720, parent: win, title: 'Sign in with Google', ...SMALL_WINDOW,
     webPreferences: { partition: PARTITION, contextIsolation: true, sandbox: true },
   });
   login.webContents.setUserAgent(FIREFOX_UA); // safe: nothing is loading yet
@@ -154,7 +166,7 @@ function createView(service, url = service.url) {
     if (isAuthUrl(url)) {
       return {
         action: 'allow',
-        overrideBrowserWindowOptions: { width: 520, height: 720, webPreferences: { partition: PARTITION } },
+        overrideBrowserWindowOptions: { width: 520, height: 720, ...SMALL_WINDOW, webPreferences: { partition: PARTITION } },
       };
     }
     shell.openExternal(url);
@@ -307,7 +319,7 @@ async function pasteIntoTab(id, text, tries = 1) {
   debug('clipboard saved:', saved?.map((i) => i.types.join('+')), '| now holds our text:', (await clipboard.readText()) === text);
 
   if (!found) {
-    return { ok: false, message: "Couldn't find the message box. It's on your clipboard: click into the chat and press ⌘V." };
+    return { ok: false, message: `Couldn't find the message box. It's on your clipboard: click into the chat and press ${KEY}V.` };
   }
   // Pasting (instead of simulated typing) works with every site's editor and keeps line breaks.
   wc.paste();
@@ -400,24 +412,11 @@ function tabInfo() {
   return { tabs, totalMb, testMode: TEST_SLEEP_MIN !== null };
 }
 
-// RAM of the Claude desktop app (all its processes), for comparison. `ps` prints each process's
-// resident memory (RSS, in KB) and path; we add up those inside Claude.app.
-function claudeAppMb() {
-  return new Promise((resolve) => {
-    execFile('ps', ['-axo', 'rss=,comm='], (_err, out) => {
-      const kb = String(out).split('\n')
-        .filter((line) => line.includes('/Claude.app/'))
-        .reduce((sum, line) => sum + (parseInt(line, 10) || 0), 0);
-      resolve(codeRunning ? Math.round(kb / 1024) : null);
-    });
-  });
-}
-
 let tabsWin = null;
 function openTabsWindow() {
   if (tabsWin) { tabsWin.focus(); return; }
   tabsWin = new BrowserWindow({
-    width: 520, height: 330, minWidth: 420, minHeight: 260, title: 'Tabs & Memory',
+    width: 520, height: 330, minWidth: 420, minHeight: 260, title: 'Tabs & Memory', ...SMALL_WINDOW,
     backgroundColor: windowBackground(),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
@@ -428,7 +427,7 @@ function openTabsWindow() {
 // ── "Answer finished" notifications ───────────────────────────────────────
 // While an AI is writing, its page shows a Stop button ("Stop response", "Stop streaming"…).
 // Every 1.5 s we ask each open tab whether such a button is visible. When it disappears in a tab
-// you're not looking at (or while AI Hub isn't in front), a macOS notification tells you.
+// you're not looking at (or while AI Hub isn't in front), a system notification tells you.
 const IS_WRITING_JS = `[...document.querySelectorAll('button')].some((b) => {
   const label = [b.getAttribute('aria-label'), b.title, b.dataset.testid].join(' ');
   return /\\bstop\\b/i.test(label) && b.getClientRects().length > 0; // no boxes = not displayed (display:none)
@@ -454,22 +453,106 @@ async function checkAnswers() {
 // ── Claude Code = the Claude desktop app, opened only when you need it ───────
 // The Claude tab stays the light web app. The "Code" button starts or shows the desktop app
 // (it has Claude Code), and can quit it again so it stops using RAM.
-const CLAUDE_APP_ID = 'com.anthropic.claudefordesktop'; // the app's bundle identifier
+// The same four jobs (is it running? how much RAM? open it, quit it) need different tools per OS.
+const CLAUDE_APP_ID = 'com.anthropic.claudefordesktop'; // macOS: the app's bundle identifier
 
-// lsappinfo (built into macOS) lists running apps by bundle ID; its output has "pid = 1234" if running.
-function checkClaudeApp() {
-  execFile('lsappinfo', ['info', '-only', 'pid', '-app', CLAUDE_APP_ID], (_err, out) => {
-    const running = /pid\s*=\s*\d+/.test(String(out));
-    if (running !== codeRunning) { codeRunning = running; sendState(); }
+// Windows: the Claude installer puts the app into %LOCALAPPDATA%\AnthropicClaude. The claude.exe
+// directly in that folder is a small launcher that starts the newest app-<version>\claude.exe.
+// Problem: the Claude Code *command-line tool* is also called claude.exe. Two ways to tell them apart:
+//  • cheap (every 3 s): the desktop app is Electron, so it always runs several claude.exe processes
+//    (main, GPU, renderers…). The CLI is one process per terminal. ≥ 3 processes = desktop app.
+//  • exact (only when quitting): PowerShell can read each process's file path.
+const CLAUDE_WIN_DIR = path.join(process.env.LOCALAPPDATA || '', 'AnthropicClaude');
+const CLAUDE_WIN_MIN_PROCESSES = 3;
+// PowerShell filter: claude.exe processes that belong to the desktop app (installer or Store version).
+const PS_CLAUDE_APP = `Get-Process claude -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*\\AnthropicClaude\\*' -or $_.Path -like '*\\WindowsApps\\*' }`;
+const powershell = (script, done) =>
+  execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true }, done);
+
+// Windows: `tasklist` (built in) lists processes. /FO CSV /NH = comma-separated, no header line.
+// A line looks like: "claude.exe","1234","Console","1","123,456 K" (last column = RAM in KB;
+// the thousands separator depends on the language of Windows, so we keep only the digits).
+function claudeWinProcesses() {
+  return new Promise((resolve) => {
+    execFile('tasklist', ['/FI', 'IMAGENAME eq claude.exe', '/FO', 'CSV', '/NH'], { windowsHide: true }, (_err, out) => {
+      const rows = String(out).split(/\r?\n/).filter((l) => l.toLowerCase().startsWith('"claude.exe"'));
+      const kb = rows.map((l) => parseInt(l.split('","').pop().replace(/\D/g, ''), 10) || 0);
+      resolve(kb);
+    });
   });
 }
-// `open -b <bundle id>` = what clicking the app in the Dock does: start it, or bring it to the front.
-function openClaudeApp() {
-  execFile('open', ['-b', CLAUDE_APP_ID], () => setTimeout(checkClaudeApp, 1500));
+
+function checkClaudeApp() {
+  const update = (running) => { if (running !== codeRunning) { codeRunning = running; sendState(); } };
+  if (IS_WIN) {
+    claudeWinProcesses().then((kb) => update(kb.length >= CLAUDE_WIN_MIN_PROCESSES));
+  } else if (IS_MAC) {
+    // lsappinfo (built into macOS) lists running apps by bundle ID; its output has "pid = 1234" if running.
+    execFile('lsappinfo', ['info', '-only', 'pid', '-app', CLAUDE_APP_ID], (_err, out) => update(/pid\s*=\s*\d+/.test(String(out))));
+  }
 }
-// Asks the app to quit normally (like ⌘Q in it). macOS asks you once to allow AI Hub to control Claude.
+
+// RAM of the Claude desktop app (all its processes), for comparison in the Tabs window.
+function claudeAppMb() {
+  if (IS_WIN) {
+    return claudeWinProcesses().then((kb) => (codeRunning ? Math.round(kb.reduce((a, b) => a + b, 0) / 1024) : null));
+  }
+  // macOS: `ps` prints each process's resident memory (RSS, in KB) and path; we add up those inside Claude.app.
+  return new Promise((resolve) => {
+    execFile('ps', ['-axo', 'rss=,comm='], (_err, out) => {
+      const kb = String(out).split('\n')
+        .filter((line) => line.includes('/Claude.app/'))
+        .reduce((sum, line) => sum + (parseInt(line, 10) || 0), 0);
+      resolve(codeRunning ? Math.round(kb / 1024) : null);
+    });
+  });
+}
+
+// Start the app, or bring it to the front if it's already running.
+function openClaudeApp() {
+  const recheck = () => setTimeout(checkClaudeApp, 1500);
+  if (IS_MAC) {
+    execFile('open', ['-b', CLAUDE_APP_ID], recheck); // = what clicking the app in the Dock does
+    return;
+  }
+  // Windows: run the launcher. A second start of an already running Claude just shows its window.
+  // detached + unref(): Claude becomes its own independent process, so it keeps running if AI Hub quits.
+  const launcher = path.join(CLAUDE_WIN_DIR, 'claude.exe');
+  if (fs.existsSync(launcher)) {
+    spawn(launcher, [], { detached: true, stdio: 'ignore' }).unref();
+    recheck();
+    return;
+  }
+  // Not found there (e.g. the Microsoft Store version): ask Windows to open Claude's own link type.
+  shell.openExternal('claude://').then(recheck).catch(() => dialog.showMessageBox(win, {
+    type: 'info', message: 'Claude desktop app not found',
+    detail: `Looked in ${CLAUDE_WIN_DIR}. Install it from claude.ai/download.`,
+  }));
+}
+
+// Ask the app to quit normally (macOS: like ⌘Q in it; asks you once to allow AI Hub to control Claude).
 function quitClaudeApp() {
-  execFile('osascript', ['-e', `tell application id "${CLAUDE_APP_ID}" to quit`], () => setTimeout(checkClaudeApp, 1500));
+  const recheck = () => setTimeout(checkClaudeApp, 1500);
+  if (IS_MAC) {
+    execFile('osascript', ['-e', `tell application id "${CLAUDE_APP_ID}" to quit`], recheck);
+    return;
+  }
+  // Windows has no "quit this app" message. CloseMainWindow() = clicking its ✕, which is polite
+  // (Claude can save its state), but Claude may only hide in the system tray. So we check again
+  // after 3 s and offer to end its processes for good (Stop-Process = Task Manager's "End task").
+  powershell(`${PS_CLAUDE_APP} | ForEach-Object { [void]$_.CloseMainWindow() }`, () => {
+    setTimeout(async () => {
+      const kb = await claudeWinProcesses();
+      if (kb.length < CLAUDE_WIN_MIN_PROCESSES) { checkClaudeApp(); return; }
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'question', buttons: ['Force Quit', 'Leave Running'], defaultId: 0, cancelId: 1,
+        message: 'Claude is still running',
+        detail: 'It probably went to the system tray. Force quit ends it completely (a running Claude Code task would stop).',
+      });
+      if (response === 0) powershell(`${PS_CLAUDE_APP} | Stop-Process -Force`, recheck);
+      else checkClaudeApp();
+    }, 3000);
+  });
 }
 function showCodeMenu() {
   Menu.buildFromTemplate([
@@ -480,6 +563,7 @@ function showCodeMenu() {
 
 // ── IPC: messages from the tab bar / memory panel (renderer.js via preload.js) ──
 ipcMain.handle('init', () => ({
+  platform: process.platform,
   services: SERVICES.map(({ id, name }) => ({ id, name })),
   activeId,
   panelOpen,
@@ -492,6 +576,7 @@ ipcMain.handle('tabs:info', async () => ({ ...tabInfo(), claudeAppMb: await clau
 ipcMain.on('tabs:setSleep', (_e, id, minutes) => { sleepMinutes[id] = Math.max(0, Number(minutes) || 0); saveSettings(); });
 ipcMain.on('tabs:sleepNow', (_e, id) => sleepTab(id));
 ipcMain.on('code:menu', () => showCodeMenu());
+ipcMain.on('app:menu', () => Menu.getApplicationMenu()?.popup({ window: win })); // Windows ☰ button
 ipcMain.on('switch', (_e, id) => switchTo(id));
 ipcMain.on('panel', (_e, open) => setPanel(Boolean(open)));
 ipcMain.handle('memory:save', (_e, text) => { fs.writeFileSync(memoryFile(), String(text)); return true; });
@@ -500,10 +585,14 @@ ipcMain.handle('memory:grab', () => grabSelection());
 ipcMain.on('memory:reveal', () => shell.showItemInFolder(memoryFile()));
 
 // ── Menu (also gives you ⌘C/⌘V — on macOS those only work if an Edit menu exists) ──
+// On macOS it sits at the top of the screen. On Windows the window has no menu bar (the tab bar
+// replaces the title bar), so the ☰ button in the tab bar opens the same menu as a popup.
+// The shortcuts (accelerators) work either way. CmdOrCtrl = ⌘ on macOS, Ctrl on Windows.
 function buildMenu() {
   const active = () => views[activeId]?.webContents;
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { role: 'appMenu' },
+    // 'appMenu' (About, Hide, Quit…) only exists on macOS; Windows gets a File menu with Exit.
+    IS_MAC ? { role: 'appMenu' } : { label: 'File', submenu: [{ role: 'quit' }] },
     { role: 'editMenu' },
     {
       label: 'AI',
@@ -539,8 +628,13 @@ function buildMenu() {
   ]));
 }
 
-// Must match --bg in index.html for each theme. shouldUseDarkColors = is macOS in dark mode right now.
+// Must match --bg in index.html for each theme. shouldUseDarkColors = is the system in dark mode right now.
 const windowBackground = () => (nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#ffffff');
+// Windows: the minimize/maximize/close buttons are drawn by Windows on top of our tab bar
+// ("title bar overlay"). Their background must match --bar, their symbols --text.
+const titleBarOverlay = () => (nativeTheme.shouldUseDarkColors
+  ? { color: '#2c2c2e', symbolColor: '#f2f2f7', height: TOPBAR_HEIGHT - 1 }   // -1: keep the bar's bottom line visible
+  : { color: '#f2f2f4', symbolColor: '#1c1c1e', height: TOPBAR_HEIGHT - 1 });
 
 // ── Startup ───────────────────────────────────────────────────────────────
 function createWindow() {
@@ -549,7 +643,10 @@ function createWindow() {
     height: 850,
     minWidth: 700,
     minHeight: 500,
-    titleBarStyle: 'hiddenInset',   // macOS: traffic lights sit inside our tab bar
+    // macOS: 'hiddenInset' = the traffic lights sit inside our tab bar.
+    // Windows: 'hidden' removes the title bar; titleBarOverlay puts the window buttons back, top right.
+    titleBarStyle: IS_MAC ? 'hiddenInset' : 'hidden',
+    ...(IS_MAC ? {} : { titleBarOverlay: titleBarOverlay() }),
     backgroundColor: windowBackground(), // what shows before index.html has drawn
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -558,8 +655,11 @@ function createWindow() {
     },
   });
   win.loadFile('index.html');
-  // nativeTheme 'updated' fires when macOS switches light/dark (e.g. your sunset schedule).
-  const onTheme = () => win?.setBackgroundColor(windowBackground());
+  // nativeTheme 'updated' fires when the system switches light/dark (e.g. your sunset schedule).
+  const onTheme = () => {
+    win?.setBackgroundColor(windowBackground());
+    if (!IS_MAC) win?.setTitleBarOverlay(titleBarOverlay());
+  };
   nativeTheme.on('updated', onTheme);
   win.on('closed', () => nativeTheme.off('updated', onTheme));
   win.on('resize', layout);
@@ -573,6 +673,10 @@ function createWindow() {
   panelOpen = Boolean(settings.panelOpen);
   win.webContents.once('did-finish-load', () => switchTo(settings.lastTab || SERVICES[0].id));
 }
+
+// Windows only shows notifications for an app with an "App User Model ID". The installed app uses
+// its appId from package.json; under `npm start` Electron's own path is the documented choice.
+if (IS_WIN) app.setAppUserModelId(app.isPackaged ? 'local.ai-hub' : process.execPath);
 
 app.whenReady().then(() => {
   // Look like normal Chrome. Google refuses sign-in from browsers that announce "Electron".

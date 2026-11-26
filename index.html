@@ -14,7 +14,7 @@
       --hover: #3a3a3c; --selected: #48484a; --button: #3a3a3c;
       color-scheme: light dark; /* lets built-in parts (scrollbars, text cursor) follow the theme too */
     }
-    /* Light colors: the browser applies this block whenever macOS is in light mode, and re-applies
+    /* Light colors: the browser applies this block whenever the system is in light mode, and re-applies
        it the moment your sunrise/sunset schedule switches. No JavaScript involved. */
     @media (prefers-color-scheme: light) {
       :root {
@@ -27,7 +27,7 @@
     body {
       margin: 0; height: 100vh; overflow: hidden;
       background: var(--bg); color: var(--text);
-      font: 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+      font: 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
     }
     #topbar {
       height: var(--topbar); display: flex; align-items: center; gap: 4px;
@@ -35,6 +35,12 @@
       background: var(--bar); border-bottom: 1px solid var(--line);
       -webkit-app-region: drag;            /* drag the window by the bar */
     }
+    /* Windows: no traffic lights on the left, but Windows draws minimize/maximize/close on the
+       right (≈ 3 × 46px), so the space is reserved there instead. renderer.js sets the class. */
+    body.win #topbar { padding: 0 150px 0 6px; }
+    #menuBtn { display: none; background: none; border: none; border-radius: 7px; padding: 5px 9px; font-size: 15px; color: var(--muted); }
+    body.win #menuBtn { display: block; }
+    #menuBtn:hover { background: var(--hover); color: var(--text); }
     button { -webkit-app-region: no-drag; font: inherit; color: inherit; cursor: pointer; }
     .tab {
       background: none; border: none; border-radius: 7px; padding: 6px 12px; color: var(--muted);
@@ -66,7 +72,7 @@
     #memory {
       flex: 1; resize: none; width: 100%; padding: 10px; border-radius: 8px;
       background: var(--bg); color: var(--text); border: 1px solid var(--line);
-      font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace;
+      font: 12px/1.5 ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, monospace;
     }
     #memory:focus { outline: none; border-color: var(--accent); }
     .row { display: flex; gap: 6px; }
@@ -78,6 +84,7 @@
 </head>
 <body>
   <div id="topbar">
+    <button id="menuBtn" title="Menu">☰</button>
     <div id="tabs"></div>
     <div id="spacer"></div>
     <button id="codeBtn" title="Claude Code: opens the Claude app (⌘⇧C). Right-click to quit it.">Code</button>

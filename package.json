@@ -7,13 +7,16 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --mac --dir",
-    "install-app": "npm run dist && ditto \"dist/mac-arm64/AI Hub.app\" \"/Applications/AI Hub.app\""
+    "install-app": "npm run dist && ditto \"dist/mac-arm64/AI Hub.app\" \"/Applications/AI Hub.app\"",
+    "dist:win": "electron-builder --win nsis"
   },
   "build": {
     "appId": "local.ai-hub",
     "productName": "AI Hub",
     "directories": { "output": "dist", "buildResources": "build" },
     "files": ["main.js", "preload.js", "renderer.js", "index.html", "tabs.html", "tabs.js"],
+    "win": { "icon": "build/icon.png" },
+    "nsis": { "oneClick": true, "perMachine": false, "shortcutName": "AI Hub", "runAfterFinish": true },
     "mac": {
       "target": [{ "target": "dir", "arch": ["arm64"] }],
       "category": "public.app-category.productivity",

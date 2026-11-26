@@ -22,6 +22,20 @@ npm run install-app
 Builds `AI Hub.app` and copies it to /Applications. Then open it from Spotlight (⌘Space, "AI Hub") or Launchpad, and right-click its Dock icon → Options → Keep in Dock.
 After changing the code, run `npm run install-app` again (quit the app first). `npm start` still works for development; both share the same logins and memory.
 
+## Run it (Windows)
+
+1. Install Node.js (LTS) from https://nodejs.org (or `winget install OpenJS.NodeJS.LTS`)
+2. In PowerShell:
+   ```
+   cd path\to\ai-hub
+   npm install
+   npm start
+   ```
+3. To install it as an app: `npm run dist:win`, then run `dist\AI Hub Setup 0.1.0.exe`. It installs for your user only (no admin rights), adds a Start menu entry and starts AI Hub. The app isn't code-signed, so SmartScreen may say "Windows protected your PC": click **More info → Run anyway**. To pin it, right-click its taskbar icon → Pin to taskbar.
+
+Everything works the same, with **Ctrl** instead of **⌘**. The menu is the **☰** button at the left of the tab bar. Data folder: `%APPDATA%\ai-hub` (memory.md, settings.json, logins).
+Debug logging in PowerShell: `$env:AIHUB_DEBUG=1; npm start`.
+
 ## Shortcuts
 
 | Keys | Action |
@@ -45,7 +59,7 @@ After changing the code, run `npm run install-app` again (quit the app first). `
 | `preload.js` | Safe bridge between the UI and main |
 | `index.html` + `renderer.js` | Tab bar and memory panel |
 | `tabs.html` + `tabs.js` | Tabs & Memory window (⌘⇧U) |
-| `~/Library/Application Support/ai-hub/memory.md` | Your shared memory (plain Markdown) |
+| `~/Library/Application Support/ai-hub/memory.md` (Windows: `%APPDATA%\ai-hub\memory.md`) | Your shared memory (plain Markdown) |
 
 To add another AI, add a line to `SERVICES` at the top of `main.js`.
 

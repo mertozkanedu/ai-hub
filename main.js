@@ -107,6 +107,14 @@ function readMemory() {
 const debug = (...args) => { if (process.env.AIHUB_DEBUG) console.log('[debug]', ...args); };
 // For menu clicks that start async work: show a failure instead of failing silently.
 const showError = (err) => { console.error(err); dialog.showMessageBox(win, { type: 'error', message: 'Something went wrong', detail: String(err?.message || err) }); };
+// Debug only: log every Ctrl/⌘ key combination a page receives, before the page itself sees it.
+// Shows whether a shortcut that "does nothing" reaches AI Hub at all.
+const logShortcutKeys = (wc, where) => {
+  if (!process.env.AIHUB_DEBUG) return;
+  wc.on('before-input-event', (_e, i) => {
+    if (i.type === 'keyDown' && (i.control || i.meta)) debug('key in', where, '|', [i.control && 'Ctrl', i.meta && 'Meta', i.alt && 'Alt', i.shift && 'Shift', i.key].filter(Boolean).join('+'), `(code ${i.code})`);
+  });
+};
 const hostOf = (url) => { try { return new URL(url).hostname; } catch { return ''; } };
 // Windows only: small windows (sign-in, Tabs) would otherwise show the app's menu bar.
 const SMALL_WINDOW = IS_MAC ? {} : { autoHideMenuBar: true };
@@ -185,6 +193,8 @@ function createView(service, url = service.url) {
   };
   wc.on('will-navigate', toGoogleLogin);
   wc.on('will-redirect', toGoogleLogin);
+  logShortcutKeys(wc, service.id);
+  if (!IS_MAC) wc.on('before-input-event', runAppShortcut);
 
   // Right-click menu. Web pages in Electron get none by default, so we build one:
   // "Check with <other AI>" for selected text, plus the usual Copy/Paste and link actions.
@@ -246,6 +256,7 @@ function switchTo(id) {
 }
 
 function setPanel(open) {
+  debug('memory panel →', open ? 'open' : 'closed');
   panelOpen = open;
   layout();
   sendState();
@@ -456,11 +467,17 @@ async function checkAnswers() {
 // The same four jobs (is it running? how much RAM? open it, quit it) need different tools per OS.
 const CLAUDE_APP_ID = 'com.anthropic.claudefordesktop'; // macOS: the app's bundle identifier
 
-// Windows: the Claude installer puts the app into %LOCALAPPDATA%\AnthropicClaude. The claude.exe
-// directly in that folder is a small launcher that starts the newest app-<version>\claude.exe.
-// Problem: the Claude Code *command-line tool* is also called claude.exe. Two ways to tell them apart:
-//  • cheap (every 3 s): the desktop app is Electron, so it always runs several claude.exe processes
-//    (main, GPU, renderers…). The CLI is one process per terminal. ≥ 3 processes = desktop app.
+// Windows: Claude comes in two forms.
+//  • Microsoft Store (MSIX) version: installed under C:\Program Files\WindowsApps\Claude_<version>_…,
+//    package name "Claude_…". Opened via its claude:// link type.
+//  • Classic installer: %LOCALAPPDATA%\AnthropicClaude. The claude.exe directly in that folder is a
+//    small launcher that starts the newest app-<version>\claude.exe.
+// Problem: the Claude Code *command-line tool* is also called claude.exe (and the Claude app itself
+// runs Claude Code sessions as extra claude.exe processes). How we tell them apart:
+//  • Store version (every 3 s): `tasklist /APPS` lists only processes that belong to Store apps, with
+//    their package name. CLI processes never appear there. Any process of package Claude_… = running.
+//  • Classic version (every 3 s): tasklist can't show paths, so we count. The desktop app is Electron
+//    and always runs several processes (main, GPU, renderers…); the CLI is one per terminal. ≥ 3 = app.
 //  • exact (only when quitting): PowerShell can read each process's file path.
 const CLAUDE_WIN_DIR = path.join(process.env.LOCALAPPDATA || '', 'AnthropicClaude');
 const CLAUDE_WIN_MIN_PROCESSES = 3;
@@ -470,22 +487,29 @@ const powershell = (script, done) =>
   execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true }, done);
 
 // Windows: `tasklist` (built in) lists processes. /FO CSV /NH = comma-separated, no header line.
-// A line looks like: "claude.exe","1234","Console","1","123,456 K" (last column = RAM in KB;
-// the thousands separator depends on the language of Windows, so we keep only the digits).
-function claudeWinProcesses() {
-  return new Promise((resolve) => {
-    execFile('tasklist', ['/FI', 'IMAGENAME eq claude.exe', '/FO', 'CSV', '/NH'], { windowsHide: true }, (_err, out) => {
-      const rows = String(out).split(/\r?\n/).filter((l) => l.toLowerCase().startsWith('"claude.exe"'));
-      const kb = rows.map((l) => parseInt(l.split('","').pop().replace(/\D/g, ''), 10) || 0);
-      resolve(kb);
-    });
-  });
+// RAM cells look like "123,456 K"; the thousands separator depends on the language of Windows,
+// so we keep only the digits.
+const kbOfCell = (cell) => parseInt(String(cell).replace(/\D/g, ''), 10) || 0;
+const tasklist = (args) => new Promise((resolve) =>
+  execFile('tasklist', [...args, '/FI', 'IMAGENAME eq claude.exe', '/FO', 'CSV', '/NH'], { windowsHide: true },
+    (_err, out) => resolve(String(out).split(/\r?\n/).filter((l) => /^"claude\.exe/i.test(l)).map((l) => l.slice(1, -1).split('","')))));
+
+// Resolves to { running, kb: [RAM of each desktop-app process in KB] }.
+async function claudeWinProcesses() {
+  // Store version. With /APPS a row is: "claude.exe (Claude)","55012","330,232 K","Claude_6.6395.0.0_x64__…"
+  const store = (await tasklist(['/APPS'])).filter((cells) => /^Claude_/i.test(cells[3] || ''));
+  if (store.length) return { running: true, kb: store.map((cells) => kbOfCell(cells[2])) };
+  // Classic version. A row is: "claude.exe","1234","Console","1","123,456 K". Only count when that
+  // version is installed at all; otherwise a few Claude Code terminals would look like the app.
+  if (!fs.existsSync(path.join(CLAUDE_WIN_DIR, 'claude.exe'))) return { running: false, kb: [] };
+  const kb = (await tasklist([])).map((cells) => kbOfCell(cells[4]));
+  return { running: kb.length >= CLAUDE_WIN_MIN_PROCESSES, kb };
 }
 
 function checkClaudeApp() {
   const update = (running) => { if (running !== codeRunning) { codeRunning = running; sendState(); } };
   if (IS_WIN) {
-    claudeWinProcesses().then((kb) => update(kb.length >= CLAUDE_WIN_MIN_PROCESSES));
+    claudeWinProcesses().then(({ running }) => update(running));
   } else if (IS_MAC) {
     // lsappinfo (built into macOS) lists running apps by bundle ID; its output has "pid = 1234" if running.
     execFile('lsappinfo', ['info', '-only', 'pid', '-app', CLAUDE_APP_ID], (_err, out) => update(/pid\s*=\s*\d+/.test(String(out))));
@@ -495,7 +519,7 @@ function checkClaudeApp() {
 // RAM of the Claude desktop app (all its processes), for comparison in the Tabs window.
 function claudeAppMb() {
   if (IS_WIN) {
-    return claudeWinProcesses().then((kb) => (codeRunning ? Math.round(kb.reduce((a, b) => a + b, 0) / 1024) : null));
+    return claudeWinProcesses().then(({ running, kb }) => (running ? Math.round(kb.reduce((a, b) => a + b, 0) / 1024) : null));
   }
   // macOS: `ps` prints each process's resident memory (RSS, in KB) and path; we add up those inside Claude.app.
   return new Promise((resolve) => {
@@ -523,7 +547,7 @@ function openClaudeApp() {
     recheck();
     return;
   }
-  // Not found there (e.g. the Microsoft Store version): ask Windows to open Claude's own link type.
+  // Not found there (e.g. the Microsoft Store version, which registers claude://): ask Windows to open Claude's own link type.
   shell.openExternal('claude://').then(recheck).catch(() => dialog.showMessageBox(win, {
     type: 'info', message: 'Claude desktop app not found',
     detail: `Looked in ${CLAUDE_WIN_DIR}. Install it from claude.ai/download.`,
@@ -542,8 +566,8 @@ function quitClaudeApp() {
   // after 3 s and offer to end its processes for good (Stop-Process = Task Manager's "End task").
   powershell(`${PS_CLAUDE_APP} | ForEach-Object { [void]$_.CloseMainWindow() }`, () => {
     setTimeout(async () => {
-      const kb = await claudeWinProcesses();
-      if (kb.length < CLAUDE_WIN_MIN_PROCESSES) { checkClaudeApp(); return; }
+      const { running } = await claudeWinProcesses();
+      if (!running) { checkClaudeApp(); return; }
       const { response } = await dialog.showMessageBox(win, {
         type: 'question', buttons: ['Force Quit', 'Leave Running'], defaultId: 0, cancelId: 1,
         message: 'Claude is still running',
@@ -628,6 +652,63 @@ function buildMenu() {
   ]));
 }
 
+// ── App shortcuts inside the AI pages (Windows) ─────────────────────────────
+// On Windows, Electron gives a key press to the web page FIRST; the menu's accelerator only runs if
+// the page didn't claim the key with preventDefault(). Gemini claims Ctrl+Shift+M, so our memory
+// shortcut silently did nothing there. (macOS is the other way round: menu key equivalents run
+// before the page, so it never happened on the Mac.)
+// Fix: 'before-input-event' fires before the page sees the key. If the key is one of our menu
+// shortcuts, we run that menu item ourselves and call preventDefault(), which hides the key from
+// the page AND cancels the menu accelerator, so a shortcut can never fire twice.
+// The shortcut list is read from the menu itself, so buildMenu() stays the only place to define them.
+
+// 'CmdOrCtrl+Shift+M' → { ctrl: true, shift: true, alt: false, key: 'm' }
+function parseAccelerator(acc) {
+  const parts = acc.split('+');
+  const key = parts.pop().toLowerCase();
+  const mods = parts.map((p) => p.toLowerCase());
+  return {
+    ctrl: mods.some((m) => ['cmdorctrl', 'commandorcontrol', 'ctrl', 'control'].includes(m)),
+    shift: mods.includes('shift'),
+    alt: mods.includes('alt'),
+    key,
+  };
+}
+
+// Keys are compared by physical position (input.code: 'KeyM', 'Digit1', 'BracketLeft'), like the menu
+// itself does on Windows. input.key (the character) depends on the keyboard layout: on Turkish Q the
+// key where US keyboards have '[' types 'ğ' (the menu even shows "Ctrl+ğ" for Back), and with
+// Ctrl+Alt (= AltGr on Turkish/German layouts) letters can produce other characters.
+const PUNCTUATION_CODES = { '[': 'BracketLeft', ']': 'BracketRight' };
+const keyMatches = (input, key) =>
+  /^[a-z]$/.test(key) ? input.code === `Key${key.toUpperCase()}`
+    : /^[0-9]$/.test(key) ? input.code === `Digit${key}`
+      : PUNCTUATION_CODES[key] ? input.code === PUNCTUATION_CODES[key]
+        : input.key.toLowerCase() === key;
+
+// All menu items with our own accelerator and click handler (not roles like Copy/Paste: the page handles those).
+function shortcutItems(menu = Menu.getApplicationMenu()) {
+  const out = [];
+  for (const item of menu?.items ?? []) {
+    if (item.submenu) out.push(...shortcutItems(item.submenu));
+    else if (item.accelerator && !item.role && item.enabled) out.push(item);
+  }
+  return out;
+}
+
+function runAppShortcut(event, input) {
+  if (input.type !== 'keyDown' || !input.control) return; // all our shortcuts use Ctrl
+  const item = shortcutItems().find((it) => {
+    const a = parseAccelerator(it.accelerator);
+    return a.ctrl && a.shift === input.shift && a.alt === input.alt && keyMatches(input, a.key);
+  });
+  if (!item) return; // not ours: the page gets the key as usual
+  event.preventDefault();
+  if (input.isAutoRepeat) return; // holding the keys down shouldn't toggle the panel back and forth
+  debug('app shortcut', item.accelerator, '→', item.label);
+  item.click(); // runs the item's click handler (and flips it, if it's a checkbox)
+}
+
 // Must match --bg in index.html for each theme. shouldUseDarkColors = is the system in dark mode right now.
 const windowBackground = () => (nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#ffffff');
 // Windows: the minimize/maximize/close buttons are drawn by Windows on top of our tab bar
@@ -655,6 +736,7 @@ function createWindow() {
     },
   });
   win.loadFile('index.html');
+  logShortcutKeys(win.webContents, 'tab bar');
   // nativeTheme 'updated' fires when the system switches light/dark (e.g. your sunset schedule).
   const onTheme = () => {
     win?.setBackgroundColor(windowBackground());
